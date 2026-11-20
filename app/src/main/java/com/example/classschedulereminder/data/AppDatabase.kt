@@ -194,6 +194,25 @@ internal class AppDatabase private constructor(context: Context) :
         db.execSQL("PRAGMA foreign_keys=ON")
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // Lightweight migration: older installs created tasks without task_type.
+        if (!hasColumn(db, "tasks", "task_type")) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN task_type TEXT NOT NULL DEFAULT 'Task'")
+            db.execSQL("UPDATE tasks SET task_type = 'Exam' WHERE is_exam = 1")
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIndex = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIndex >= 0 && c.getString(nameIndex).equals(column, ignoreCase = true)) return true
+            }
+        }
+        return false
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE users(
@@ -231,7 +250,8 @@ internal class AppDatabase private constructor(context: Context) :
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL,
-  is_exam INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);"""
+  is_exam INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+  task_type TEXT NOT NULL DEFAULT 'Task');"""
         )
         db.execSQL(
             """CREATE TABLE attendance(

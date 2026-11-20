@@ -395,7 +395,10 @@ internal class Repository(
 
     private fun taskFrom(c: Cursor) = TaskEntity(
         id = c.integer("id"), title = c.str("title"), subject = c.str("subject"),
-        dueAt = c.lng("due_at"), isExam = c.integer("is_exam") == 1,
+        dueAt = c.lng("due_at"),
+        kind = c.str("task_type").ifBlank {
+            if (c.integer("is_exam") == 1) "Exam" else "Task"
+        },
         done = c.integer("done") == 1
     )
 
@@ -407,14 +410,17 @@ internal class Repository(
         result
     }
 
-    suspend fun insertTask(userId: Int, title: String, subject: String, dueAt: Long, isExam: Boolean) =
+    suspend fun insertTask(
+        userId: Int, title: String, subject: String, dueAt: Long, kind: String = "Task"
+    ) =
         withContext(Dispatchers.IO) {
             helper.writableDatabase.insert("tasks", null, ContentValues().apply {
                 put("user_id", userId)
                 put("title", title.trim())
                 put("subject", subject.trim())
                 put("due_at", dueAt)
-                put("is_exam", if (isExam) 1 else 0)
+                put("task_type", kind.ifBlank { "Task" })
+                put("is_exam", if (kind.equals("Exam", ignoreCase = true)) 1 else 0)
                 put("done", 0)
                 put("created_at", System.currentTimeMillis())
             })

@@ -48,7 +48,7 @@ internal val PreviewTasks = listOf(
         title = "Submit final project",
         subject = "Mobile App Development",
         dueAt = System.currentTimeMillis() + 86_400_000L,
-        isExam = false,
+        kind = "Project",
         done = false
     ),
     TaskEntity(
@@ -56,7 +56,15 @@ internal val PreviewTasks = listOf(
         title = "Quiz on Kotlin basics",
         subject = "Programming 2",
         dueAt = System.currentTimeMillis() + 172_800_000L,
-        isExam = true,
+        kind = "Quiz",
+        done = false
+    ),
+    TaskEntity(
+        id = 3,
+        title = "Midterm exam",
+        subject = "Data Structures",
+        dueAt = System.currentTimeMillis() + 259_200_000L,
+        kind = "Exam",
         done = false
     )
 )

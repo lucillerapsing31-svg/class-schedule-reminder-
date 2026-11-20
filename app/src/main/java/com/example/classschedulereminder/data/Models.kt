@@ -199,8 +199,10 @@ internal data class ClassDraft(
 
 internal data class TaskEntity(
     val id: Int, val title: String, val subject: String, val dueAt: Long,
-    val isExam: Boolean, val done: Boolean
-)
+    val kind: String = "Task", val done: Boolean
+) {
+    val isExam: Boolean get() = kind.equals("Exam", ignoreCase = true)
+}
 
 internal data class FriendClass(
     val subject: String, val room: String, val color: Int,

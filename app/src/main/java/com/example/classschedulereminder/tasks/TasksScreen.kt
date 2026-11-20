@@ -203,7 +203,7 @@ internal fun TasksScreen(
             Text("Deadlines and exams", color = scheme.onSurfaceVariant, fontSize = 14.sp)
             Text("Tasks", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)
             Spacer(Modifier.height(20.dp))
-            if (tasks.isEmpty()) EmptyCard("No tasks yet", "Tap + to add an assignment or an exam.")
+            if (tasks.isEmpty()) EmptyCard("No tasks yet", "Tap + to add a quiz, assignment, or exam.")
             Spacer(Modifier.height(12.dp))
         }
         items(sorted, key = { it.id }) { task ->
@@ -233,7 +233,9 @@ internal fun TasksScreen(
                             textDecoration = if (task.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
                         )
                         val parts = mutableListOf<String>()
-                        if (task.isExam) parts.add("Exam")
+                        if (task.kind.isNotBlank() && !task.kind.equals("Task", ignoreCase = true)) {
+                            parts.add(task.kind)
+                        }
                         if (task.subject.isNotBlank()) parts.add(task.subject)
                         parts.add("Due ${dueFmt.format(Date(task.dueAt))}")
                         Text(parts.joinToString(" · "), color = scheme.onSurfaceVariant, fontSize = 13.sp)

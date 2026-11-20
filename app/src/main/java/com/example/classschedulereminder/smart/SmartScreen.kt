@@ -289,7 +289,7 @@ internal fun SmartScreen(
             if (exam == null) {
                 Text("– days", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
                 Text(
-                    "No upcoming exam. Add one in Tasks and switch on \"This is an exam\".",
+                    "No upcoming exam. Add one in Tasks and choose \"Exam\" as the type.",
                     color = scheme.onSurfaceVariant, fontSize = 13.sp
                 )
             } else {

@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -180,7 +182,11 @@ import com.example.classschedulereminder.settings.*
 import com.example.classschedulereminder.share.*
 import com.example.classschedulereminder.notifications.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal val TaskKinds = listOf(
+    "Assignment", "Quiz", "Exam", "Project", "Activity", "Other"
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AddTaskScreen(
     repo: Repository,
@@ -192,7 +198,7 @@ internal fun AddTaskScreen(
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
-    var exam by rememberSaveable { mutableStateOf(false) }
+    var kind by rememberSaveable { mutableStateOf("Assignment") }
     var due by rememberSaveable {
         mutableLongStateOf(Calendar.getInstance().apply {
             add(Calendar.DAY_OF_MONTH, 1)
@@ -240,15 +246,25 @@ internal fun AddTaskScreen(
                 shape = RoundedCornerShape(14.dp)
             ) { Text("Due: ${dateFmt.format(Date(due))}", color = MaterialTheme.colorScheme.onSurface) }
             Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(56.dp)) {
-                Text("This is an exam", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-                Switch(checked = exam, onCheckedChange = { exam = it })
+            Text("Type", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TaskKinds.forEach { option ->
+                    Pill(
+                        label = option,
+                        selected = kind == option,
+                        onClick = { kind = option }
+                    )
+                }
             }
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
                     scope.launch {
-                        repo.insertTask(userId, title, subject, due, exam)
+                        repo.insertTask(userId, title, subject, due, kind)
                         withContext(Dispatchers.Main) { onSaved() }
                     }
                 },
