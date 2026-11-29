@@ -187,10 +187,3 @@ internal fun CRTheme(theme: Int, content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
 }
-
-@Composable
-internal fun amberPair(): Pair<Color, Color> = if (MaterialTheme.colorScheme.background == BackgroundDark) {
-    AmberDark to OnAmberDark
-} else {
-    AmberLight to OnAmberLight
-}

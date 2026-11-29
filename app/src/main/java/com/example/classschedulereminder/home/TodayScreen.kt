@@ -196,15 +196,10 @@ internal fun TodayScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var classes by remember { mutableStateOf<List<ClassEntity>>(emptyList()) }
-    var attendance by remember { mutableStateOf<Map<String, Map<Int, Int>>>(emptyMap()) }
-    var streak by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(userId, refreshKey) {
         classes = repo.classes(userId)
-        attendance = repo.allAttendance(userId)
-        streak = repo.streak(userId)
     }
 
     val now = Calendar.getInstance()
@@ -215,17 +210,6 @@ internal fun TodayScreen(
     val next = todayList.firstOrNull { it.endMin > nowMin }
     val ongoing = next != null && next.startMin <= nowMin
     val later = if (next == null) emptyList() else todayList.filter { it.startMin > next.startMin }
-    val started = todayList.filter { it.startMin <= nowMin }
-    val key = todayKey()
-
-    fun setStatus(cls: ClassEntity, status: Int) {
-        scope.launch {
-            if (attendance[key]?.get(cls.id) == status) repo.clearAttendance(cls.id, key)
-            else repo.setAttendance(cls.id, key, status)
-            repo.streak(userId)
-            withContext(Dispatchers.Main) { onRefresh() }
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -234,9 +218,7 @@ internal fun TodayScreen(
         item {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(sdf.format(now.time), color = scheme.onSurfaceVariant, fontSize = 14.sp)
-                    Text("Today", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)
-                }
+                    Text(sdf.format(now.time), color = scheme.onSurfaceVariant, fontSize = 14.sp)                    Text("Today", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)                }
                 Avatar(name = user?.name.orEmpty(), onClick = onProfile)
                 Spacer(Modifier.width(8.dp))
                 Box(
@@ -247,20 +229,7 @@ internal fun TodayScreen(
                     Icon(Icons.Default.Notifications, contentDescription = "Notification settings", tint = scheme.onSurface)
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            val (amberBg, amberText) = amberPair()
-            Box(
-                modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(amberBg)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Star, contentDescription = "Streak", tint = amberText, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("$streak-day attendance streak", color = amberText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-        }
+            Spacer(Modifier.height(20.dp))        }
 
         item {
             when {
@@ -269,20 +238,15 @@ internal fun TodayScreen(
                 next == null -> EmptyCard("You're done for today.", "All of today's classes have ended.")
                 else -> {
                     val cls = next
-                    Box(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                            .background(scheme.primary).padding(20.dp)
-                    ) {
-                        Column {
-                            val badge = if (ongoing) "ONGOING" else "NEXT UP · IN ${maxOf(0, cls.startMin - nowMin)} MIN"
+                    val subjectColor = when (cls.color.coerceIn(0, 4)) {                        1 -> Color(0xFFB45309)                        3 -> Color(0xFFB91C1C)                        else -> SubjectColors[cls.color.coerceIn(0, 4)]                    }                    val subjectTextColor = Color.White                    Box(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))                            .background(subjectColor).padding(20.dp)                    ) {
+                        Column {                            val badge = if (ongoing) "ONGOING" else "NEXT UP · IN ${maxOf(0, cls.startMin - nowMin)} MIN"
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(16.dp))
-                                        .background(scheme.onPrimary)
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .background(subjectTextColor)                                        .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Text(badge, color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
+                                    Text(badge, color = subjectColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)                                }
                                 Spacer(Modifier.weight(1f))
                                 IconButton(
                                     onClick = { onDeleteClass(cls.id) },
@@ -291,53 +255,33 @@ internal fun TodayScreen(
                                     Icon(
                                         Icons.Default.Delete,
                                         contentDescription = "Delete class",
-                                        tint = scheme.onPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = subjectTextColor,                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
-                            Text(cls.subject, color = scheme.onPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Text(
+                            Text(cls.subject, color = subjectTextColor, fontSize = 26.sp, fontWeight = FontWeight.Bold)                            Text(
                                 "${fmtTime(cls.startMin)} - ${fmtTime(cls.endMin)}",
-                                color = scheme.onPrimary, fontSize = 14.sp
-                            )
+                                color = subjectTextColor, fontSize = 14.sp                            )
                             Text(
                                 listOf(cls.room.ifBlank { "Room TBA" }, cls.instructor.ifBlank { "Instructor TBA" })
                                     .joinToString(" · "),
-                                color = scheme.onPrimary, fontSize = 14.sp
-                            )
+                                color = subjectTextColor, fontSize = 14.sp                            )
                             Spacer(Modifier.height(16.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (ongoing) {
-                                    Button(
-                                        onClick = { setStatus(cls, 1) },
-                                        modifier = Modifier.weight(1f).height(44.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text("Present") }
-                                    OutlinedButton(
-                                        onClick = { setStatus(cls, 2) },
-                                        modifier = Modifier.weight(1f).height(44.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text("Absent", color = scheme.onSurface) }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val currentDay = if (cls.days.contains(todayJava)) todayJava
-                                            else cls.days.firstOrNull() ?: todayJava
-                                            Alarms.scheduleSnooze(context, userId, cls, currentDay)
-                                            showToast(context, "Snoozed 10 minutes")
-                                        },
-                                        modifier = Modifier.weight(1f).height(44.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text("Snooze 10 min", color = scheme.onPrimary) }
-                                    Button(
-                                        onClick = { onEditClass(cls.id) },
-                                        modifier = Modifier.weight(1f).height(44.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text("Edit") }
-                                }
-                            }
+                                OutlinedButton(
+                                    onClick = {
+                                        val currentDay = if (cls.days.contains(todayJava)) todayJava
+                                        else cls.days.firstOrNull() ?: todayJava
+                                        Alarms.scheduleSnooze(context, userId, cls, currentDay)
+                                        showToast(context, "Snoozed 10 minutes")
+                                    },
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) { Text("Snooze 10 min", color = subjectTextColor) }                                Button(
+                                    onClick = { onEditClass(cls.id) },
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp),                                    colors = ButtonDefaults.buttonColors(                                        containerColor = subjectTextColor,                                        contentColor = subjectColor                                    )                                ) { Text("Edit") }                            }
                         }
                     }
                 }
@@ -351,49 +295,8 @@ internal fun TodayScreen(
                 ClassRow(
                     cls,
                     onClick = { onEditClass(cls.id) },
-                    onDelete = { onDeleteClass(cls.id) },
-                    attendanceStatus = attendance[key]?.get(cls.id),
-                    onMarkAttendance = { status -> setStatus(cls, status) }
+                    onDelete = { onDeleteClass(cls.id) }
                 )
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-
-        if (started.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(12.dp))
-                SectionTitle("Check attendance")
-                Spacer(Modifier.height(10.dp))
-            }
-            items(started, key = { it.id }) { cls ->
-                CardBox {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(cls.subject, fontWeight = FontWeight.Bold, color = scheme.onSurface)
-                            Text(
-                                "${fmtTime(cls.startMin)} - ${fmtTime(cls.endMin)}",
-                                color = scheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            )
-                        }
-                        IconButton(
-                            onClick = { onDeleteClass(cls.id) },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Delete class",
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("Present", attendance[key]?.get(cls.id) == 1, { setStatus(cls, 1) }, Modifier.weight(1f))
-                        Pill("Absent", attendance[key]?.get(cls.id) == 2, { setStatus(cls, 2) }, Modifier.weight(1f))
-                    }
-                }
                 Spacer(Modifier.height(10.dp))
             }
         }

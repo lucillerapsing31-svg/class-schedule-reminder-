@@ -186,12 +186,19 @@ internal val TaskKinds = listOf(
     "Assignment", "Quiz", "Exam", "Project", "Activity", "Other"
 )
 
+internal val TaskRemindOptions = listOf(
+    "At due time" to 0,
+    "30 min before" to 30,
+    "1 hour before" to 60,
+    "1 day before" to 1440
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AddTaskScreen(
     repo: Repository,
     userId: Int,
-    onClose: () -> Unit,
+    taskId: Int? = null,    onClose: () -> Unit,
     onSaved: () -> Unit
 ) {
     val context = LocalContext.current
@@ -199,19 +206,19 @@ internal fun AddTaskScreen(
     var title by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("Assignment") }
+    var remindMin by rememberSaveable { mutableStateOf(1440) }
     var due by rememberSaveable {
         mutableLongStateOf(Calendar.getInstance().apply {
             add(Calendar.DAY_OF_MONTH, 1)
             set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }.timeInMillis)
     }
-    val dateFmt = remember { SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()) }
-
+    LaunchedEffect(userId, taskId) {        if (taskId != null) {            val task = repo.taskById(taskId)            if (task != null) {                title = task.title                subject = task.subject                kind = task.kind                remindMin = task.remindMin                due = task.dueAt            }        }    }    val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { OverlayTopBar("Add task", onClose) }
-    ) { padding ->
+        topBar = { OverlayTopBar(if (taskId == null) "Add task" else "Edit task", onClose) }    ) { padding ->
         Column(
             modifier = Modifier.padding(padding).padding(20.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState())
@@ -228,23 +235,45 @@ internal fun AddTaskScreen(
                 shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = {
-                    val cal = Calendar.getInstance().apply { timeInMillis = due }
-                    DatePickerDialog(
-                        context,
-                        { _, year, month, day ->
-                            due = Calendar.getInstance().apply {
-                                set(year, month, day, 23, 59, 59)
-                                set(Calendar.MILLISECOND, 999)
-                            }.timeInMillis
-                        },
-                        cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
-                    ).show()
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text("Due: ${dateFmt.format(Date(due))}", color = MaterialTheme.colorScheme.onSurface) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply { timeInMillis = due }
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                due = Calendar.getInstance().apply {
+                                    timeInMillis = due
+                                    set(year, month, day)
+                                    set(Calendar.SECOND, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }.timeInMillis
+                            },
+                            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(dateFmt.format(Date(due)), color = MaterialTheme.colorScheme.onSurface, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply { timeInMillis = due }
+                        TimePickerDialog(
+                            context,
+                            { _, hour, minute ->
+                                due = Calendar.getInstance().apply {
+                                    timeInMillis = due
+                                    set(Calendar.HOUR_OF_DAY, hour)
+                                    set(Calendar.MINUTE, minute)
+                                    set(Calendar.SECOND, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }.timeInMillis
+                            },
+                            cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false                        ).show()
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(timeFmt.format(Date(due)), color = MaterialTheme.colorScheme.onSurface, maxLines = 1) }            }
             Spacer(Modifier.height(12.dp))
             Text("Type", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
@@ -260,19 +289,38 @@ internal fun AddTaskScreen(
                     )
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            Text("Remind me", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TaskRemindOptions.forEach { (label, value) ->
+                    Pill(
+                        label = label,
+                        selected = remindMin == value,
+                        onClick = { remindMin = value }
+                    )
+                }
+            }
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
                     scope.launch {
-                        repo.insertTask(userId, title, subject, due, kind)
-                        withContext(Dispatchers.Main) { onSaved() }
+                        val existing = taskId?.let { repo.taskById(it) }                        val id = if (taskId == null) {                            repo.insertTask(userId, title, subject, due, kind, remindMin)                        } else {                            repo.updateTask(userId, taskId, title, subject, due, kind, remindMin)                            taskId                        }                        withContext(Dispatchers.Main) {
+                            if (id > 0 && existing?.done != true) {                                Alarms.scheduleTask(
+                                    context, userId,
+                                    TaskEntity(id, title.trim(), subject.trim(), due, kind, existing?.done ?: false, remindMin)                                )
+                            }
+                            onSaved()
+                        }
                     }
                 },
                 enabled = title.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(16.dp)
-            ) { Text("Save task") }
-        }
+            ) { Text(if (taskId == null) "Save task" else "Save changes") }        }
     }
 }
 

@@ -194,20 +194,19 @@ internal fun ProfileScreen(
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     var name by remember(user.id) { mutableStateOf(user.name) }
+    var email by remember(user.id) { mutableStateOf(user.email) }
     var program by remember(user.id) { mutableStateOf(user.program) }
     var school by remember(user.id) { mutableStateOf(user.school) }
+    var saveError by remember { mutableStateOf("") }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordError by remember { mutableStateOf("") }
+    var passwordSaved by remember { mutableStateOf(false) }
     var classCount by remember { mutableIntStateOf(0) }
-    var counts by remember { mutableStateOf(0 to 0) }
-    var streak by remember { mutableIntStateOf(0) }
-    var best by remember { mutableIntStateOf(0) }
-    var early by remember { mutableStateOf(false) }
 
     LaunchedEffect(userId) {
         classCount = repo.classes(userId).size
-        counts = repo.attendanceCounts(userId)
-        streak = repo.streak(userId)
-        best = repo.settings(userId).bestStreak
-        early = repo.hasEarlyPresent(userId)
     }
 
     Scaffold(
@@ -219,12 +218,17 @@ internal fun ProfileScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Avatar(user.name, 88.dp)
+            Avatar(name.ifBlank { user.name }, 88.dp)
             Spacer(Modifier.height(12.dp))
-            Text(user.email, color = scheme.onSurfaceVariant, fontSize = 14.sp)
+            Text(email.ifBlank { user.email }, color = scheme.onSurfaceVariant, fontSize = 14.sp)
             Spacer(Modifier.height(24.dp))
             OutlinedTextField(
                 value = name, onValueChange = { name = it }, label = { Text("Name") },
+                modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = email, onValueChange = { email = it }, label = { Text("Email") },
                 modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
             )
             Spacer(Modifier.height(12.dp))
@@ -237,49 +241,117 @@ internal fun ProfileScreen(
                 value = school, onValueChange = { school = it }, label = { Text("School") },
                 modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
             )
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatBox("$classCount", "Classes", Modifier.weight(1f))
-                val total = counts.first + counts.second
-                val percent = if (total == 0) "–" else "${counts.first * 100 / total}%"
-                StatBox(percent, "Attendance %", Modifier.weight(1f))
-                StatBox("$streak", "Day streak", Modifier.weight(1f))
+            if (saveError.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                InlineError(saveError)
             }
-            Spacer(Modifier.height(24.dp))
-            Text("Badges", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = scheme.onSurface, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(12.dp))
-            val earned = listOf(
-                counts.first >= 1,
-                early,
-                best >= 3,
-                best >= 7,
-                best >= 30,
-                counts.first >= 10 && counts.second == 0
-            )
-            val badgeNames = listOf(
-                "First check-in", "Early bird", "3-day streak",
-                "7-day streak", "30-day streak", "Perfect 10"
-            )
-            for (row in 0 until 3) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (col in 0 until 2) {
-                        val i = row * 2 + col
-                        BadgeBox(badgeNames[i], earned[i], Modifier.weight(1f))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             Button(
                 onClick = {
-                    scope.launch {
-                        repo.updateProfile(userId, name, program, school)
-                        val updated = repo.userById(userId)
-                        withContext(Dispatchers.Main) { if (updated != null) onSaved(updated) }
+                    saveError = ""
+                    when {
+                        name.isBlank() -> saveError = "Name can't be empty."
+                        !isValidEmail(email) -> saveError = "Enter a valid email address."
+                        else -> scope.launch {
+                            val ok = repo.updateProfile(userId, name, email, program, school)
+                            val updated = if (ok) repo.userById(userId) else null
+                            withContext(Dispatchers.Main) {
+                                if (updated != null) {
+                                    showToast(context, "Profile saved")
+                                    onSaved(updated)
+                                } else {
+                                    saveError = "That email is already used by another account."
+                                }
+                            }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) { Text("Save profile") }
+            Spacer(Modifier.height(24.dp))
+            Row {
+                StatBox("$classCount", "Classes", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Account & security",
+                fontWeight = FontWeight.Bold, fontSize = 18.sp, color = scheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            CardBox {
+                Text("Change password", fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Use at least 6 characters. Your email can be edited above.",
+                    color = scheme.onSurfaceVariant, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it; passwordSaved = false },
+                    label = { Text("Current password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; passwordSaved = false },
+                    label = { Text("New password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; passwordSaved = false },
+                    label = { Text("Confirm new password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().height(64.dp), singleLine = true
+                )
+                if (passwordError.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    InlineError(passwordError)
+                }
+                if (passwordSaved) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Password updated successfully.",
+                        color = scheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        passwordSaved = false
+                        passwordError = when {
+                            newPassword.length < 6 -> "New password must be at least 6 characters."
+                            newPassword != confirmPassword -> "New passwords do not match."
+                            else -> ""
+                        }
+                        if (passwordError.isBlank()) {
+                            scope.launch {
+                                val ok = repo.changePassword(userId, currentPassword, newPassword)
+                                withContext(Dispatchers.Main) {
+                                    if (ok) {
+                                        currentPassword = ""
+                                        newPassword = ""
+                                        confirmPassword = ""
+                                        passwordSaved = true
+                                        showToast(context, "Password updated")
+                                    } else {
+                                        passwordError = "Current password is incorrect."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    enabled = currentPassword.isNotBlank() &&
+                        newPassword.isNotBlank() && confirmPassword.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) { Text("Update password") }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }

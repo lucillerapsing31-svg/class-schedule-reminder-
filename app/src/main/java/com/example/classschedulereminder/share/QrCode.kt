@@ -147,6 +147,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -179,32 +180,39 @@ import com.example.classschedulereminder.settings.*
 import com.example.classschedulereminder.notifications.*
 
 internal object QrCode {
+    private const val PREFIX = "CR1:"
+
     fun text(name: String, classes: List<ClassEntity>): String {
         val entries = classes.joinToString(",") { c ->
             "[" + JSONObject.quote(c.subject) + "," + JSONObject.quote(c.room) + "," +
                 JSONObject.quote(c.days.distinct().sorted().joinToString("")) + "," +
                 c.startMin + "," + c.endMin + "," + c.color.coerceIn(0, 4) + "]"
         }
-        return "CR1:{\"n\":" + JSONObject.quote(name) + ",\"c\":[" + entries + "]}"
+        return PREFIX + "{\"n\":" + JSONObject.quote(name) + ",\"c\":[" + entries + "]}"
     }
+
+    /** True only for QR codes created by this app. */
+    fun isAppCode(text: String): Boolean = text.trim().startsWith(PREFIX)
 
     fun bitmap(text: String): Bitmap? = try {
         val hints = mapOf(
             EncodeHintType.CHARACTER_SET to "UTF-8",
-            EncodeHintType.MARGIN to 1
+            EncodeHintType.MARGIN to 2,
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M
         )
-        val size = 512
+        // A high-resolution bitmap keeps the modules sharp when the QR is scaled
+        // up on high-density screens, which is what makes real camera scans fail.
+        val size = 1024
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(size * size)
         for (y in 0 until size) {
+            val row = y * size
             for (x in 0 until size) {
-                bitmap.setPixel(
-                    x, y,
+                pixels[row + x] =
                     if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-                )
             }
         }
-        bitmap
+        Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
     } catch (e: WriterException) {
         null
     } catch (e: IllegalArgumentException) {
@@ -212,9 +220,10 @@ internal object QrCode {
     }
 
     fun parse(text: String): FriendSnapshot? {
-        if (!text.startsWith("CR1:")) return null
+        val clean = text.trim()
+        if (!clean.startsWith(PREFIX)) return null
         return try {
-            val root = JSONObject(text.substring(4))
+            val root = JSONObject(clean.substring(PREFIX.length))
             val name = root.optString("n", "").trim()
             if (name.isEmpty()) return null
             val array = root.getJSONArray("c")

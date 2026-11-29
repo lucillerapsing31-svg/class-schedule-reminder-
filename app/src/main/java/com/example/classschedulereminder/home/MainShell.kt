@@ -193,9 +193,7 @@ internal fun MainShell(
     onEditClass: (Int) -> Unit,
     onAddTask: () -> Unit,
     onRefresh: () -> Unit,
-    onThemeChange: (Int) -> Unit,
-    onLogout: () -> Unit
-) {
+    onThemeChange: (Int) -> Unit,    onLogout: () -> Unit,    onEditTask: (Int) -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -273,11 +271,9 @@ internal fun MainShell(
             when (selectedTab) {
                 0 -> TodayScreen(repo, userId, user, refreshKey, onRefresh, onAddClass, onEditClass, onProfile, onTabChange, deleteClass)
                 1 -> WeekScreen(repo, userId, refreshKey, onAddClass, onEditClass, deleteClass)
-                2 -> TasksScreen(repo, userId, refreshKey, onRefresh, onAddTask)
-                3 -> SmartScreen(repo, userId, refreshKey, onShare)
+                2 -> TasksScreen(repo, userId, refreshKey, onRefresh, onAddTask, onEditTask)                3 -> SmartScreen(repo, userId, refreshKey, onShare)
                 4 -> SettingsScreen(
-                    repo, userId, user, onTabChange, onThemeChange, onProfile, onShare, onLogout,
-                    refreshKey
+                    repo, userId, user, onTabChange, onThemeChange, onProfile, onShare, onLogout,                    refreshKey
                 )
             }
         }
@@ -300,8 +296,6 @@ private fun MainShellPreview() {
             onEditClass = {},
             onAddTask = {},
             onRefresh = {},
-            onThemeChange = {},
-            onLogout = {}
-        )
+            onThemeChange = {},            onLogout = {}        )
     }
 }

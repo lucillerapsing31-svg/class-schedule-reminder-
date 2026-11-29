@@ -184,44 +184,33 @@ import com.example.classschedulereminder.notifications.*
 internal fun ClassRow(
     cls: ClassEntity,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
-    attendanceStatus: Int? = null,
-    onMarkAttendance: ((Int) -> Unit)? = null
+    onDelete: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     CardBox(modifier = Modifier.clickable(onClick = onClick)) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(width = 5.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(SubjectColors[cls.color.coerceIn(0, 4)])
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(width = 5.dp, height = 40.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(SubjectColors[cls.color.coerceIn(0, 4)])
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(cls.subject, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                Text(
+                    "${fmtTime(cls.startMin)} - ${fmtTime(cls.endMin)} · ${cls.room.ifBlank { "Room TBA" }}",
+                    color = scheme.onSurfaceVariant, fontSize = 13.sp
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(cls.subject, fontWeight = FontWeight.Bold, color = scheme.onSurface)
-                    Text(
-                        "${fmtTime(cls.startMin)} - ${fmtTime(cls.endMin)} · ${cls.room.ifBlank { "Room TBA" }}",
-                        color = scheme.onSurfaceVariant, fontSize = 13.sp
-                    )
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete class",
-                        tint = scheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Edit class", tint = scheme.onSurfaceVariant)
             }
-            if (onMarkAttendance != null) {
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Present", attendanceStatus == 1, { onMarkAttendance(1) }, Modifier.weight(1f))
-                    Pill("Absent", attendanceStatus == 2, { onMarkAttendance(2) }, Modifier.weight(1f))
-                }
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Delete class",
+                    tint = scheme.error,
+                    modifier = Modifier.size(20.dp)
+                )
             }
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Edit class", tint = scheme.onSurfaceVariant)
         }
     }
 }
@@ -233,9 +222,7 @@ private fun ClassRowPreview() {
         ClassRow(
             cls = PreviewClass,
             onClick = {},
-            onDelete = {},
-            attendanceStatus = null,
-            onMarkAttendance = {}
+            onDelete = {}
         )
     }
 }

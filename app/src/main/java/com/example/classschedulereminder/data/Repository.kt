@@ -190,6 +190,9 @@ internal class Repository(
     fun setSession(userId: Int) = prefs.edit().putInt(KEY_USER_ID, userId).apply()
     fun clearSession() = prefs.edit().remove(KEY_USER_ID).apply()
 
+    fun vibrateOn(): Boolean = prefs.getBoolean(KEY_VIBRATE_ON, true)
+    fun setVibrateOn(on: Boolean) = prefs.edit().putBoolean(KEY_VIBRATE_ON, on).apply()
+
     suspend fun accountCount(): Int = withContext(Dispatchers.IO) {
         helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM users", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
@@ -256,15 +259,55 @@ internal class Repository(
             }
         }
 
-    suspend fun updateProfile(userId: Int, name: String, program: String, school: String) =
-        withContext(Dispatchers.IO) {
-            helper.writableDatabase.update("users", ContentValues().apply {
+    suspend fun updateProfile(
+        userId: Int, name: String, email: String, program: String, school: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        val normalized = email.trim().lowercase(Locale.US)
+        val taken = db.rawQuery(
+            "SELECT 1 FROM users WHERE email = ? AND id <> ?",
+            arrayOf(normalized, userId.toString())
+        ).use { it.moveToFirst() }
+        if (taken) return@withContext false
+        try {
+            db.update("users", ContentValues().apply {
                 put("name", name.trim())
+                put("email", normalized)
                 put("program", program.trim())
                 put("school", school.trim())
-            }, "id = ?", arrayOf(userId.toString()))
-            Unit
+            }, "id = ?", arrayOf(userId.toString())) > 0
+        } catch (e: SQLiteConstraintException) {
+            false
         }
+    }
+
+    suspend fun changePassword(
+        userId: Int, currentPassword: String, newPassword: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        val stored = db.rawQuery(
+            "SELECT salt, pw_hash FROM users WHERE id = ?", arrayOf(userId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return@withContext false
+            c.str("salt") to c.str("pw_hash")
+        }
+        val salt = Base64.decode(stored.first, Base64.NO_WRAP)
+        val actual = pbkdf2(currentPassword, salt)
+        if (!MessageDigest.isEqual(
+                stored.second.toByteArray(Charsets.UTF_8),
+                actual.toByteArray(Charsets.UTF_8)
+            )
+        ) return@withContext false
+        try {
+            val newSalt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            db.update("users", ContentValues().apply {
+                put("salt", Base64.encodeToString(newSalt, Base64.NO_WRAP))
+                put("pw_hash", pbkdf2(newPassword, newSalt))
+            }, "id = ?", arrayOf(userId.toString())) > 0
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     suspend fun settings(userId: Int): SettingsEntity = withContext(Dispatchers.IO) {
         val db = helper.writableDatabase
@@ -274,9 +317,43 @@ internal class Repository(
                 defaultRemind = c.integer("default_remind"),
                 notifOn = c.integer("notif_on") == 1,
                 theme = c.integer("theme"),
-                bestStreak = c.integer("best_streak")
-            ) else SettingsEntity(15, true, 0, 0)
+                quietHoursOn = c.integer("quiet_hours_on") == 1,
+                quietStartMin = c.integer("quiet_start_min"),
+                quietEndMin = c.integer("quiet_end_min"),
+                notificationSound = c.str("notification_sound"),
+                firstDayOfWeek = c.integer("first_day_of_week")
+            ) else SettingsEntity(15, true, 0)
         }
+    }
+
+    suspend fun noClassDates(userId: Int): List<NoClassDate> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<NoClassDate>()
+        helper.readableDatabase.rawQuery(
+            "SELECT date, reason FROM no_class_dates WHERE user_id = ? ORDER BY date",
+            arrayOf(userId.toString())
+        ).use { c -> while (c.moveToNext()) result.add(NoClassDate(c.str("date"), c.str("reason"))) }
+        result
+    }
+
+    suspend fun noClassesOn(userId: Int, date: String): Boolean = withContext(Dispatchers.IO) {
+        helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM no_class_dates WHERE user_id = ? AND date = ?",
+            arrayOf(userId.toString(), date)
+        ).use { it.moveToFirst() }
+    }
+
+    suspend fun saveNoClassDate(userId: Int, date: String, reason: String) = withContext(Dispatchers.IO) {
+        helper.writableDatabase.insertWithOnConflict(
+            "no_class_dates", null,
+            ContentValues().apply { put("user_id", userId); put("date", date); put("reason", reason) },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        Unit
+    }
+
+    suspend fun deleteNoClassDate(userId: Int, date: String) = withContext(Dispatchers.IO) {
+        helper.writableDatabase.delete("no_class_dates", "user_id = ? AND date = ?", arrayOf(userId.toString(), date))
+        Unit
     }
 
     suspend fun setDefaultRemind(userId: Int, minutes: Int) = withContext(Dispatchers.IO) {
@@ -303,10 +380,26 @@ internal class Repository(
         Unit
     }
 
-    suspend fun setBestStreak(userId: Int, streak: Int) = withContext(Dispatchers.IO) {
+    suspend fun setQuietHours(userId: Int, enabled: Boolean, startMin: Int, endMin: Int) = withContext(Dispatchers.IO) {
         helper.writableDatabase.execSQL(
-            "UPDATE settings SET best_streak = ? WHERE user_id = ?",
-            arrayOf(streak.toString(), userId.toString())
+            "UPDATE settings SET quiet_hours_on = ?, quiet_start_min = ?, quiet_end_min = ? WHERE user_id = ?",
+            arrayOf(if (enabled) "1" else "0", startMin.toString(), endMin.toString(), userId.toString())
+        )
+        Unit
+    }
+
+    suspend fun setNotificationSound(userId: Int, sound: String) = withContext(Dispatchers.IO) {
+        helper.writableDatabase.execSQL(
+            "UPDATE settings SET notification_sound = ? WHERE user_id = ?",
+            arrayOf(if (sound == "silent") "silent" else "default", userId.toString())
+        )
+        Unit
+    }
+
+    suspend fun setFirstDayOfWeek(userId: Int, day: Int) = withContext(Dispatchers.IO) {
+        helper.writableDatabase.execSQL(
+            "UPDATE settings SET first_day_of_week = ? WHERE user_id = ?",
+            arrayOf(day.toString(), userId.toString())
         )
         Unit
     }
@@ -399,8 +492,15 @@ internal class Repository(
         kind = c.str("task_type").ifBlank {
             if (c.integer("is_exam") == 1) "Exam" else "Task"
         },
-        done = c.integer("done") == 1
+        done = c.integer("done") == 1,
+        remindMin = c.integer("remind_min")
     )
+
+    suspend fun taskById(id: Int): TaskEntity? = withContext(Dispatchers.IO) {
+        helper.readableDatabase.rawQuery(
+            "SELECT * FROM tasks WHERE id = ?", arrayOf(id.toString())
+        ).use { if (it.moveToFirst()) taskFrom(it) else null }
+    }
 
     suspend fun tasks(userId: Int): List<TaskEntity> = withContext(Dispatchers.IO) {
         val result = mutableListOf<TaskEntity>()
@@ -411,10 +511,11 @@ internal class Repository(
     }
 
     suspend fun insertTask(
-        userId: Int, title: String, subject: String, dueAt: Long, kind: String = "Task"
-    ) =
+        userId: Int, title: String, subject: String, dueAt: Long,
+        kind: String = "Task", remindMin: Int = 1440
+    ): Int =
         withContext(Dispatchers.IO) {
-            helper.writableDatabase.insert("tasks", null, ContentValues().apply {
+            val id = helper.writableDatabase.insert("tasks", null, ContentValues().apply {
                 put("user_id", userId)
                 put("title", title.trim())
                 put("subject", subject.trim())
@@ -423,9 +524,24 @@ internal class Repository(
                 put("is_exam", if (kind.equals("Exam", ignoreCase = true)) 1 else 0)
                 put("done", 0)
                 put("created_at", System.currentTimeMillis())
+                put("remind_min", remindMin)
             })
-            Unit
+            id.toInt()
         }
+
+    suspend fun updateTask(
+        userId: Int, id: Int, title: String, subject: String, dueAt: Long,
+        kind: String, remindMin: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        helper.writableDatabase.update("tasks", ContentValues().apply {
+            put("title", title.trim())
+            put("subject", subject.trim())
+            put("due_at", dueAt)
+            put("task_type", kind.ifBlank { "Task" })
+            put("is_exam", if (kind.equals("Exam", ignoreCase = true)) 1 else 0)
+            put("remind_min", remindMin)
+        }, "id = ? AND user_id = ?", arrayOf(id.toString(), userId.toString())) > 0
+    }
 
     suspend fun setTaskDone(id: Int, done: Boolean) = withContext(Dispatchers.IO) {
         helper.writableDatabase.update("tasks", ContentValues().apply {
@@ -437,107 +553,6 @@ internal class Repository(
     suspend fun deleteTask(id: Int) = withContext(Dispatchers.IO) {
         helper.writableDatabase.delete("tasks", "id = ?", arrayOf(id.toString()))
         Unit
-    }
-
-    suspend fun attendanceFor(classId: Int, date: String): Int? = withContext(Dispatchers.IO) {
-        helper.readableDatabase.rawQuery(
-            "SELECT status FROM attendance WHERE class_id = ? AND date = ?",
-            arrayOf(classId.toString(), date)
-        ).use { if (it.moveToFirst()) it.integer("status") else null }
-    }
-
-    suspend fun setAttendance(classId: Int, date: String, status: Int) = withContext(Dispatchers.IO) {
-        helper.writableDatabase.insertWithOnConflict(
-            "attendance", null, ContentValues().apply {
-                put("class_id", classId)
-                put("date", date)
-                put("status", status)
-            }, SQLiteDatabase.CONFLICT_REPLACE
-        )
-        Unit
-    }
-
-    suspend fun clearAttendance(classId: Int, date: String) = withContext(Dispatchers.IO) {
-        helper.writableDatabase.delete(
-            "attendance", "class_id = ? AND date = ?", arrayOf(classId.toString(), date)
-        )
-        Unit
-    }
-
-    suspend fun allAttendance(userId: Int): Map<String, Map<Int, Int>> = withContext(Dispatchers.IO) {
-        val result = mutableMapOf<String, MutableMap<Int, Int>>()
-        helper.readableDatabase.rawQuery(
-            """SELECT a.date AS date, a.class_id AS class_id, a.status AS status
-               FROM attendance a JOIN classes c ON a.class_id = c.id WHERE c.user_id = ?""",
-            arrayOf(userId.toString())
-        ).use { c ->
-            while (c.moveToNext()) {
-                val date = c.str("date")
-                result.getOrPut(date) { mutableMapOf() }[c.integer("class_id")] = c.integer("status")
-            }
-        }
-        result
-    }
-
-    suspend fun attendanceCounts(userId: Int): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        helper.readableDatabase.rawQuery(
-            """SELECT
-                 SUM(CASE WHEN a.status = 1 THEN 1 ELSE 0 END) AS present,
-                 SUM(CASE WHEN a.status = 2 THEN 1 ELSE 0 END) AS absent
-               FROM attendance a JOIN classes c ON a.class_id = c.id WHERE c.user_id = ?""",
-            arrayOf(userId.toString())
-        ).use { c ->
-            if (c.moveToFirst()) {
-                val p = if (c.isNull(0)) 0 else c.getInt(0)
-                val a = if (c.isNull(1)) 0 else c.getInt(1)
-                p to a
-            } else 0 to 0
-        }
-    }
-
-    suspend fun hasEarlyPresent(userId: Int): Boolean = withContext(Dispatchers.IO) {
-        helper.readableDatabase.rawQuery(
-            """SELECT 1 FROM attendance a JOIN classes c ON a.class_id = c.id
-               WHERE c.user_id = ? AND a.status = 1 AND c.start_min < 480 LIMIT 1""",
-            arrayOf(userId.toString())
-        ).use { it.moveToFirst() }
-    }
-
-    suspend fun streak(userId: Int): Int = withContext(Dispatchers.IO) {
-        val(allClasses, attendance, settings) = Triple(classes(userId), allAttendance(userId), settings(userId))
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        var earliest: String? = null
-        helper.readableDatabase.rawQuery(
-            """SELECT MIN(a.date) AS first_date FROM attendance a
-               JOIN classes c ON a.class_id = c.id WHERE c.user_id = ?""",
-            arrayOf(userId.toString())
-        ).use { if (it.moveToFirst() && !it.isNull(0)) earliest = it.str("first_date") }
-
-        val cal = Calendar.getInstance()
-        var count = 0
-        for (i in 0 until 400) {
-            val key = fmt.format(cal.time)
-            if (earliest != null && key < earliest!!) break
-            val javaDay = cal.get(Calendar.DAY_OF_WEEK)
-            val dayEnd = cal.timeInMillis + 86399999L
-            val scheduled = allClasses.filter { cls ->
-                cls.days.contains(javaDay) && cls.createdAt <= dayEnd
-            }
-            if (scheduled.isEmpty()) {
-                cal.add(Calendar.DAY_OF_YEAR, -1)
-                continue
-            }
-            val statuses = attendance[key] ?: emptyMap()
-            val complete = scheduled.all { statuses[it.id] == 1 }
-            if (complete) {
-                count++
-            } else if (i > 0) {
-                break
-            }
-            cal.add(Calendar.DAY_OF_YEAR, -1)
-        }
-        if (count > settings.bestStreak) setBestStreak(userId, count)
-        count
     }
 
     suspend fun friends(userId: Int): List<FriendEntity> = withContext(Dispatchers.IO) {

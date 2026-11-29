@@ -46,9 +46,18 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
-    // QR generation (ZXing) and QR scanning (Google code scanner) are the only
-    // additions beyond Android/Compose built-ins used by this app.
+    // QR generation (ZXing) and QR scanning (CameraX + bundled ML Kit).
     implementation("com.google.zxing:core:3.5.3")
+    // CameraX keeps the scanner inside the app so it works even when the
+    // Google code scanner module is not available on the device.
+    implementation("androidx.camera:camera-core:1.6.2")
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
+    // Bundled barcode model: works offline without downloading a module.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // No longer used for scanning; kept because the shared import block in the
+    // older screens still references its classes.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Compose built-in icon set (material-icons-core); the extended set is not used.
     implementation("androidx.compose.material:material-icons-core")

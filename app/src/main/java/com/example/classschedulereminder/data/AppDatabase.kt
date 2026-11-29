@@ -196,11 +196,36 @@ internal class AppDatabase private constructor(context: Context) :
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
+        db.execSQL("""CREATE TABLE IF NOT EXISTS no_class_dates(
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            date TEXT NOT NULL, reason TEXT NOT NULL CHECK(reason IN ('Holiday','Cancelled class')),
+            PRIMARY KEY(user_id, date))""")
         // Lightweight migration: older installs created tasks without task_type.
         if (!hasColumn(db, "tasks", "task_type")) {
             db.execSQL("ALTER TABLE tasks ADD COLUMN task_type TEXT NOT NULL DEFAULT 'Task'")
             db.execSQL("UPDATE tasks SET task_type = 'Exam' WHERE is_exam = 1")
         }
+        // Task deadline reminders: how many minutes before the due time.
+        if (!hasColumn(db, "tasks", "remind_min")) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN remind_min INTEGER NOT NULL DEFAULT 1440")
+        }
+        if (!hasColumn(db, "settings", "quiet_hours_on")) {
+            db.execSQL("ALTER TABLE settings ADD COLUMN quiet_hours_on INTEGER NOT NULL DEFAULT 0")
+        }
+        if (!hasColumn(db, "settings", "quiet_start_min")) {
+            db.execSQL("ALTER TABLE settings ADD COLUMN quiet_start_min INTEGER NOT NULL DEFAULT 1320")
+        }
+        if (!hasColumn(db, "settings", "quiet_end_min")) {
+            db.execSQL("ALTER TABLE settings ADD COLUMN quiet_end_min INTEGER NOT NULL DEFAULT 420")
+        }
+        if (!hasColumn(db, "settings", "notification_sound")) {
+            db.execSQL("ALTER TABLE settings ADD COLUMN notification_sound TEXT NOT NULL DEFAULT 'default'")
+        }
+        if (!hasColumn(db, "settings", "first_day_of_week")) {
+            db.execSQL("ALTER TABLE settings ADD COLUMN first_day_of_week INTEGER NOT NULL DEFAULT 2")
+        }
+        // Attendance tracking was removed from the app; drop the old table.
+        db.execSQL("DROP TABLE IF EXISTS attendance")
     }
 
     private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
@@ -228,7 +253,9 @@ internal class AppDatabase private constructor(context: Context) :
   default_remind INTEGER NOT NULL DEFAULT 15, notif_on INTEGER NOT NULL DEFAULT 1,
   theme INTEGER NOT NULL DEFAULT 0, rain_on INTEGER NOT NULL DEFAULT 0,
   city TEXT NOT NULL DEFAULT '', lat REAL NOT NULL DEFAULT 0, lon REAL NOT NULL DEFAULT 0,
-  best_streak INTEGER NOT NULL DEFAULT 0);"""
+  quiet_hours_on INTEGER NOT NULL DEFAULT 0, quiet_start_min INTEGER NOT NULL DEFAULT 1320,
+  quiet_end_min INTEGER NOT NULL DEFAULT 420, notification_sound TEXT NOT NULL DEFAULT 'default',
+  first_day_of_week INTEGER NOT NULL DEFAULT 2);"""
         )
         db.execSQL(
             """CREATE TABLE classes(
@@ -251,14 +278,7 @@ internal class AppDatabase private constructor(context: Context) :
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL,
   is_exam INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-  task_type TEXT NOT NULL DEFAULT 'Task');"""
-        )
-        db.execSQL(
-            """CREATE TABLE attendance(
-  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-  date TEXT NOT NULL,
-  status INTEGER NOT NULL CHECK(status IN (1,2)),
-  PRIMARY KEY(class_id, date));"""
+  task_type TEXT NOT NULL DEFAULT 'Task', remind_min INTEGER NOT NULL DEFAULT 1440);"""
         )
         db.execSQL(
             """CREATE TABLE friends(
@@ -275,7 +295,6 @@ internal class AppDatabase private constructor(context: Context) :
         )
         db.execSQL("CREATE INDEX idx_classes_user ON classes(user_id);")
         db.execSQL("CREATE INDEX idx_tasks_user_due ON tasks(user_id, due_at);")
-        db.execSQL("CREATE INDEX idx_att_date ON attendance(date);")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {

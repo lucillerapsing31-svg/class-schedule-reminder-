@@ -187,6 +187,7 @@ internal fun AppRoot() {
     var route by rememberSaveable { mutableStateOf("splash") }
     var prefillEmail by rememberSaveable { mutableStateOf("") }
     var editClassId by rememberSaveable { mutableIntStateOf(0) }
+    var editTaskId by rememberSaveable { mutableIntStateOf(0) }
     var sessionUserId by rememberSaveable { mutableIntStateOf(-1) }
     var themeSetting by rememberSaveable { mutableIntStateOf(0) }
     var refreshKey by rememberSaveable { mutableIntStateOf(0) }
@@ -195,6 +196,7 @@ internal fun AppRoot() {
 
     fun goMain(userId: Int) {
         sessionUserId = userId
+        selectedTab = 0
         route = "main"
     }
 
@@ -210,7 +212,7 @@ internal fun AppRoot() {
     BackHandler {
         when (route) {
             "signup" -> route = "login"
-            "profile", "share", "add_class", "add_task" -> route = "main"
+            "profile", "share", "add_class", "add_task" -> { editTaskId = 0; route = "main" }
             else -> activity.finish()
         }
     }
@@ -225,7 +227,8 @@ internal fun AppRoot() {
                         when {
                             count == 0 -> route = "signup"
                             saved > 0 && repo.userById(saved) != null -> {
-                                themeSetting = repo.settings(saved).theme
+                                val savedSettings = repo.settings(saved)
+                                themeSetting = savedSettings.theme
                                 Alarms.rescheduleAll(context, saved)
                                 goMain(saved)
                             }
@@ -250,7 +253,8 @@ internal fun AppRoot() {
                     onLoggedIn = { user ->
                         activity.lifecycleScope.launch {
                             repo.setSession(user.id)
-                            themeSetting = repo.settings(user.id).theme
+                            val userSettings = repo.settings(user.id)
+                            themeSetting = userSettings.theme
                             Alarms.rescheduleAll(context, user.id)
                             currentUser = user
                             goMain(user.id)
@@ -269,7 +273,8 @@ internal fun AppRoot() {
                     onShare = { route = "share" },
                     onAddClass = { editClassId = 0; route = "add_class" },
                     onEditClass = { editClassId = it; route = "add_class" },
-                    onAddTask = { route = "add_task" },
+                    onAddTask = { editTaskId = 0; route = "add_task" },
+                    onEditTask = { editTaskId = it; route = "add_task" },
                     onRefresh = { refreshKey++ },
                     onThemeChange = { themeSetting = it },
                     onLogout = { leaveMain() }
@@ -303,7 +308,7 @@ internal fun AppRoot() {
                 )
 
                 "add_task" -> AddTaskScreen(
-                    repo = repo, userId = sessionUserId,
+                    repo = repo, userId = sessionUserId, taskId = editTaskId.takeIf { it > 0 },
                     onClose = { route = "main" }, onSaved = { refreshKey++; selectedTab = 2; route = "main" }
                 )
             }

@@ -183,7 +183,10 @@ internal data class UserAccount(
 )
 
 internal data class SettingsEntity(
-    val defaultRemind: Int, val notifOn: Boolean, val theme: Int, val bestStreak: Int
+    val defaultRemind: Int, val notifOn: Boolean, val theme: Int,
+    val quietHoursOn: Boolean = false, val quietStartMin: Int = 22 * 60,
+    val quietEndMin: Int = 7 * 60, val notificationSound: String = "default",
+    val firstDayOfWeek: Int = Calendar.MONDAY
 )
 
 internal data class ClassEntity(
@@ -199,10 +202,12 @@ internal data class ClassDraft(
 
 internal data class TaskEntity(
     val id: Int, val title: String, val subject: String, val dueAt: Long,
-    val kind: String = "Task", val done: Boolean
+    val kind: String = "Task", val done: Boolean, val remindMin: Int = 1440
 ) {
     val isExam: Boolean get() = kind.equals("Exam", ignoreCase = true)
 }
+
+internal data class NoClassDate(val date: String, val reason: String)
 
 internal data class FriendClass(
     val subject: String, val room: String, val color: Int,

@@ -181,7 +181,6 @@ import com.example.classschedulereminder.share.*
 import com.example.classschedulereminder.notifications.*
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Preview
 @Composable
 internal fun AddClassScreen(
     repo: Repository,
@@ -335,8 +334,7 @@ internal fun AddClassScreen(
                         TimePickerDialog(
                             context,
                             { _, h, m -> startMin = h * 60 + m },
-                            initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), false
-                        ).show()
+                            initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), false                        ).show()
                     },
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
@@ -353,8 +351,7 @@ internal fun AddClassScreen(
                         TimePickerDialog(
                             context,
                             { _, h, m -> endMin = h * 60 + m },
-                            initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), false
-                        ).show()
+                            initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), false                        ).show()
                     },
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {

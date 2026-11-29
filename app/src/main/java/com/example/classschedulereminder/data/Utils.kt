@@ -191,11 +191,6 @@ internal fun fmtTime(min: Int): String {
     return String.format(Locale.US, "%d:%02d %s", h12, mm, if (h24 < 12) "AM" else "PM")
 }
 
-internal fun dateKey(cal: Calendar): String =
-    String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
-
-internal fun todayKey(): String = dateKey(Calendar.getInstance())
-
 internal fun dayIndex(javaDay: Int): Int = (javaDay + 5) % 7
 
 internal fun javaDayOf(index: Int): Int = if (index == 6) 1 else index + 2

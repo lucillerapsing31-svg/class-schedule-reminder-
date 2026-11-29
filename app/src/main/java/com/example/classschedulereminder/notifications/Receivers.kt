@@ -181,20 +181,35 @@ import com.example.classschedulereminder.share.*
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        if (action != ACTION_REMIND && action != ACTION_SNOOZE) return
+        if (action != ACTION_REMIND && action != ACTION_SNOOZE && action != ACTION_TASK_REMIND) return
         val userId = intent.getIntExtra(EXTRA_USER_ID, -1)
         val classId = intent.getIntExtra(EXTRA_CLASS_ID, -1)
+        val taskId = intent.getIntExtra(EXTRA_TASK_ID, -1)
         val day = intent.getIntExtra(EXTRA_DAY, 0)
-        if (userId <= 0 || classId <= 0) return
+        if (userId <= 0) return
+        if (classId <= 0 && taskId <= 0) return
         val pending = goAsync()
         val app = context.applicationContext
         appScope.launch {
             try {
                 val repo = Repository(AppDatabase.get(app), app)
                 if (repo.sessionUserId() != userId) return@launch
-                val cls = repo.classById(classId) ?: return@launch
-                if (day in 1..7) Alarms.scheduleAt(app, userId, cls, day)
-                Alarms.post(app, cls)
+                val settings = repo.settings(userId)
+                if (taskId > 0) {
+                    val task = repo.taskById(taskId) ?: return@launch
+                    if (!task.done && !Alarms.isQuietHours(settings)) {
+                        Alarms.postTask(app, task, settings.notificationSound)
+                    }
+                } else {
+                    val cls = repo.classById(classId) ?: return@launch
+                    if (day in 1..7) Alarms.scheduleAt(app, userId, cls, day)
+                    val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                        .format(java.util.Date())
+                    if (repo.noClassesOn(userId, date)) return@launch
+                    if (!Alarms.isQuietHours(settings)) {
+                        Alarms.post(app, cls, settings.notificationSound)
+                    }
+                }
             } finally {
                 pending.finish()
             }

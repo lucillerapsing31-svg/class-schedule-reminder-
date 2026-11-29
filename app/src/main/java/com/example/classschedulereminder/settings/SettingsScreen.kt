@@ -93,9 +93,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedButtonimport androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -190,22 +189,23 @@ internal fun SettingsScreen(
     onThemeChange: (Int) -> Unit,
     onProfile: () -> Unit,
     onShare: () -> Unit,
-    onLogout: () -> Unit,
-    refreshKey: Int
+    onLogout: () -> Unit,    refreshKey: Int
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     var notif by remember { mutableStateOf(true) }
     var defaultRemind by remember { mutableIntStateOf(15) }
+    var vibrate by remember { mutableStateOf(true) }
     var theme by remember { mutableIntStateOf(0) }
-
+    var quietHoursOn by remember { mutableStateOf(false) }    var quietStartMin by remember { mutableIntStateOf(22 * 60) }    var quietEndMin by remember { mutableIntStateOf(7 * 60) }    var notificationSound by remember { mutableStateOf("default") }    var noClassDates by remember { mutableStateOf<List<NoClassDate>>(emptyList()) }    var selectedNoClassDate by rememberSaveable { mutableStateOf("") }    var noClassReason by rememberSaveable { mutableStateOf("Holiday") }
     LaunchedEffect(userId, refreshKey) {
         val s = repo.settings(userId)
         notif = s.notifOn
         defaultRemind = s.defaultRemind
+        vibrate = repo.vibrateOn()
         theme = s.theme
-    }
+        quietHoursOn = s.quietHoursOn        quietStartMin = s.quietStartMin        quietEndMin = s.quietEndMin        notificationSound = s.notificationSound        noClassDates = repo.noClassDates(userId)    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -241,9 +241,7 @@ internal fun SettingsScreen(
                     Icon(Icons.Default.Share, contentDescription = "Share", tint = scheme.onSurface)
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Share schedule and friends", fontWeight = FontWeight.Bold, color = scheme.onSurface)
-                        Text("Show your QR code or add a friend", color = scheme.onSurfaceVariant, fontSize = 13.sp)
-                    }
+                        Text("Share with friends", fontWeight = FontWeight.Bold, color = scheme.onSurface)                        Text("Share your schedule or add a friend", color = scheme.onSurfaceVariant, fontSize = 13.sp)                    }
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open share", tint = scheme.onSurfaceVariant)
                 }
             }
@@ -277,10 +275,25 @@ internal fun SettingsScreen(
                         }, Modifier.weight(1f), dense = true)
                     }
                 }
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Vibrate", fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                        Text(
+                            "Phone vibrates when a reminder arrives",
+                            color = scheme.onSurfaceVariant, fontSize = 12.sp
+                        )
+                    }
+                    Switch(checked = vibrate, onCheckedChange = {
+                        vibrate = it
+                        repo.setVibrateOn(it)
+                        if (it) Alarms.vibrate(context)
+                    })
+                }
             }
             Spacer(Modifier.height(14.dp))
         }
-        item {
+        item {            CardBox {                Text("No-class dates", fontWeight = FontWeight.Bold, color = scheme.onSurface)                Text("Reminders are skipped on dates you mark here.", color = scheme.onSurfaceVariant, fontSize = 12.sp)                Spacer(Modifier.height(10.dp))                OutlinedButton(onClick = {                    val today = Calendar.getInstance()                    DatePickerDialog(context, { _, year, month, day ->                        selectedNoClassDate = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day)                    }, today.get(Calendar.YEAR), today.get(Calendar.MONTH), today.get(Calendar.DAY_OF_MONTH)).show()                }, modifier = Modifier.fillMaxWidth()) {                    Icon(Icons.Default.DateRange, contentDescription = null)                    Spacer(Modifier.width(8.dp))                    Text(if (selectedNoClassDate.isBlank()) "Choose a date" else selectedNoClassDate)                }                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {                    listOf("Holiday", "Cancelled class").forEach { reason ->                        Pill(reason, noClassReason == reason, { noClassReason = reason }, Modifier.weight(1f), dense = true)                    }                }                Spacer(Modifier.height(8.dp))                Button(                    onClick = {                        val date = selectedNoClassDate                        if (date.isNotBlank()) scope.launch {                            repo.saveNoClassDate(userId, date, noClassReason)                            noClassDates = repo.noClassDates(userId)                            selectedNoClassDate = ""                        }                    }, enabled = selectedNoClassDate.isNotBlank(), modifier = Modifier.fillMaxWidth()                ) { Text("Save no-class date") }                noClassDates.forEach { entry ->                    Row(verticalAlignment = Alignment.CenterVertically) {                        Column(Modifier.weight(1f)) {                            Text(entry.date, color = scheme.onSurface, fontWeight = FontWeight.Medium)                            Text(entry.reason, color = scheme.onSurfaceVariant, fontSize = 12.sp)                        }                        IconButton(onClick = { scope.launch {                            repo.deleteNoClassDate(userId, entry.date)                            noClassDates = repo.noClassDates(userId)                        } }) { Icon(Icons.Default.Delete, contentDescription = "Remove ${entry.date}", tint = scheme.error) }                    }                }            }            Spacer(Modifier.height(14.dp))        }        item {            CardBox {                Text("Quiet hours", fontWeight = FontWeight.Bold, color = scheme.onSurface)                Text(                    "Mute class and task alerts during these hours",                    color = scheme.onSurfaceVariant, fontSize = 12.sp                )                Row(verticalAlignment = Alignment.CenterVertically) {                    Text("Enable quiet hours", modifier = Modifier.weight(1f), color = scheme.onSurface)                    Switch(                        checked = quietHoursOn,                        onCheckedChange = { enabled ->                            quietHoursOn = enabled                            scope.launch { repo.setQuietHours(userId, enabled, quietStartMin, quietEndMin) }                        }                    )                }                if (quietHoursOn) {                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {                        OutlinedButton(                            onClick = {                                TimePickerDialog(context, { _, hour, minute ->                                    quietStartMin = hour * 60 + minute                                    scope.launch { repo.setQuietHours(userId, true, quietStartMin, quietEndMin) }                                }, quietStartMin / 60, quietStartMin % 60, false).show()                            }, modifier = Modifier.weight(1f)                        ) { Text("Start: ${fmtTime(quietStartMin)}") }                        OutlinedButton(                            onClick = {                                TimePickerDialog(context, { _, hour, minute ->                                    quietEndMin = hour * 60 + minute                                    scope.launch { repo.setQuietHours(userId, true, quietStartMin, quietEndMin) }                                }, quietEndMin / 60, quietEndMin % 60, false).show()                            }, modifier = Modifier.weight(1f)                        ) { Text("End: ${fmtTime(quietEndMin)}") }                    }                }                Spacer(Modifier.height(14.dp))                Text("Notification sound", fontWeight = FontWeight.Bold, color = scheme.onSurface)                Spacer(Modifier.height(8.dp))                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {                    listOf("default" to "Default", "silent" to "Silent").forEach { (value, label) ->                        Pill(label, notificationSound == value, {                            notificationSound = value                            scope.launch { repo.setNotificationSound(userId, value) }                        }, Modifier.weight(1f), dense = true)                    }                }            }            Spacer(Modifier.height(14.dp))        }        item {
             CardBox {
                 Text("Appearance", fontWeight = FontWeight.Bold, color = scheme.onSurface)
                 Spacer(Modifier.height(10.dp))
@@ -296,18 +309,7 @@ internal fun SettingsScreen(
             }
             Spacer(Modifier.height(14.dp))
         }
-        item {
-            CardBox {
-                Text("Account", fontWeight = FontWeight.Bold, color = scheme.onSurface)
-                Spacer(Modifier.height(6.dp))
-                Text(user?.email.orEmpty(), color = scheme.onSurfaceVariant, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-                OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                    Text("Log out", color = scheme.onSurface)
-                }
-            }
-        }
-    }
+        item {            OutlinedButton(                onClick = onLogout,                modifier = Modifier.fillMaxWidth().height(48.dp)            ) {                Text("Log out", color = scheme.error)            }        }    }
 }
 
 @Preview(showBackground = true, showSystemUi = true, name = "Settings")
@@ -322,8 +324,7 @@ private fun SettingsScreenPreview() {
             onThemeChange = {},
             onProfile = {},
             onShare = {},
-            onLogout = {},
-            refreshKey = 0
+            onLogout = {},            refreshKey = 0
         )
     }
 }

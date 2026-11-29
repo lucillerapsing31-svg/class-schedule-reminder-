@@ -189,37 +189,13 @@ internal fun RowScope.StatBox(value: String, label: String, modifier: Modifier =
     }
 }
 
-@Composable
-internal fun RowScope.BadgeBox(label: String, isEarned: Boolean, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    CardBox(modifier = modifier.alpha(if (isEarned) 1f else 0.6f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (isEarned) Icons.Default.Star else Icons.Default.Lock,
-                contentDescription = if (isEarned) "Earned" else "Locked",
-                tint = if (isEarned) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Column {
-                Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = scheme.onSurface)
-                Text(
-                    if (isEarned) "Earned" else "Locked",
-                    fontSize = 11.sp, color = scheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Preview(showBackground = true, name = "Profile stats & badges")
+@Preview(showBackground = true, name = "Profile stats")
 @Composable
 private fun ProfileComponentsPreview() {
     CRTheme(0) {
         Row {
             StatBox(value = "12", label = "Classes")
-            StatBox(value = "8", label = "Done")
-            BadgeBox(label = "Early bird", isEarned = true)
+            StatBox(value = "8", label = "Friends")
         }
     }
 }

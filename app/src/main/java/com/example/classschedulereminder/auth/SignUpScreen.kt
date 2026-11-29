@@ -1,4 +1,4 @@
-package com.example.classschedulereminder.auth
+package com.example.classschedulereminder.auth
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.classschedulereminder.ui.preview.previewRepository
 

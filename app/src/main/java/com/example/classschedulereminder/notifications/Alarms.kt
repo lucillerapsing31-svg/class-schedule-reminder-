@@ -7,6 +7,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.TimePickerDialog
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -22,6 +24,9 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Base64
 import android.util.Patterns
 import android.widget.Toast
@@ -179,6 +184,29 @@ import com.example.classschedulereminder.settings.*
 import com.example.classschedulereminder.share.*
 
 internal object Alarms {
+    private val VIBRATION_PATTERN = longArrayOf(0, 500, 250, 500)
+    private const val DEFAULT_SOUND_CHANNEL = "class_reminders_default_sound_v2"
+    private const val DEFAULT_SOUND_VIBRATE_CHANNEL = "class_reminders_default_sound_vibrate_v2"
+    private const val SILENT_CHANNEL = "class_reminders_silent_v2"
+    private const val SILENT_VIBRATE_CHANNEL = "class_reminders_silent_vibrate_v2"
+
+    private data class ChannelSpec(
+        val id: String,
+        val name: String,
+        val withSound: Boolean,
+        val withVibration: Boolean
+    )
+
+    fun isQuietHours(settings: SettingsEntity, now: Calendar = Calendar.getInstance()): Boolean {
+        if (!settings.quietHoursOn) return false
+        val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val start = settings.quietStartMin
+        val end = settings.quietEndMin
+        return if (start == end) false
+        else if (start < end) minute in start until end
+        else minute >= start || minute < end
+    }
+
     private fun manager(context: Context) =
         context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -194,6 +222,41 @@ internal object Alarms {
         return PendingIntent.getBroadcast(
             context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun pendingTask(
+        context: Context, action: String, requestCode: Int, userId: Int, taskId: Int
+    ): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            this.action = action
+            putExtra(EXTRA_USER_ID, userId)
+            putExtra(EXTRA_TASK_ID, taskId)
+        }
+        return PendingIntent.getBroadcast(
+            context, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    suspend fun scheduleTask(context: Context, userId: Int, task: TaskEntity) =
+        withContext(Dispatchers.IO) {
+            cancelTask(context, task.id)
+            val app = context.applicationContext
+            val notificationsEnabled =
+                Repository(AppDatabase.get(app), app).settings(userId).notifOn
+            if (task.done || !notificationsEnabled) return@withContext
+            val trigger = task.dueAt - task.remindMin * 60_000L
+            if (trigger <= System.currentTimeMillis()) return@withContext
+            manager(app).setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP, trigger,
+                pendingTask(app, ACTION_TASK_REMIND, REQ_TASK_BASE + task.id, userId, task.id)
+            )
+        }
+
+    fun cancelTask(context: Context, taskId: Int) {
+        manager(context).cancel(
+            pendingTask(context, ACTION_TASK_REMIND, REQ_TASK_BASE + taskId, -1, taskId)
         )
     }
 
@@ -238,12 +301,16 @@ internal object Alarms {
             cancelClass(app, cls.id)
             if (settings.notifOn) cls.days.forEach { day -> scheduleAt(app, userId, cls, day) }
         }
+        for (task in repo.tasks(userId)) {
+            if (settings.notifOn) scheduleTask(app, userId, task) else cancelTask(app, task.id)
+        }
     }
 
     suspend fun cancelAllForUser(context: Context, userId: Int) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val repo = Repository(AppDatabase.get(app), app)
         for (cls in repo.classes(userId)) cancelClass(app, cls.id)
+        for (task in repo.tasks(userId)) cancelTask(app, task.id)
     }
 
     fun scheduleSnooze(context: Context, userId: Int, cls: ClassEntity, day: Int) {
@@ -254,20 +321,47 @@ internal object Alarms {
         )
     }
 
+    private fun channelForSound(sound: String, vibrate: Boolean): String {
+        val silent = sound == "silent"
+        return when {
+            silent && vibrate -> SILENT_VIBRATE_CHANNEL
+            silent -> SILENT_CHANNEL
+            vibrate -> DEFAULT_SOUND_VIBRATE_CHANNEL
+            else -> DEFAULT_SOUND_CHANNEL
+        }
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID, "Class reminders", NotificationManager.IMPORTANCE_HIGH
-                    ).apply { description = "Reminders before your classes start" }
-                )
+            listOf(
+                ChannelSpec(DEFAULT_SOUND_CHANNEL, "Class reminders · Default sound", true, false),
+                ChannelSpec(DEFAULT_SOUND_VIBRATE_CHANNEL, "Class reminders · Default sound + vibrate", true, true),
+                ChannelSpec(SILENT_CHANNEL, "Class reminders · Silent", false, false),
+                ChannelSpec(SILENT_VIBRATE_CHANNEL, "Class reminders · Vibrate only", false, true)
+            ).forEach { spec ->
+                if (manager.getNotificationChannel(spec.id) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(spec.id, spec.name, NotificationManager.IMPORTANCE_HIGH).apply {
+                            description = "Reminders before your classes start"
+                            enableVibration(spec.withVibration)
+                            if (spec.withVibration) vibrationPattern = VIBRATION_PATTERN
+                            enableLights(true)
+                            setSound(
+                                if (spec.withSound) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) else null,
+                                if (spec.withSound) AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build() else null
+                            )
+                        }
+                    )
+                }
             }
         }
     }
 
-    fun post(context: Context, cls: ClassEntity) {
+    fun post(context: Context, cls: ClassEntity, sound: String = "default") {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -281,15 +375,87 @@ internal object Alarms {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val text = "Starts at ${fmtTime(cls.startMin)} · ${cls.room.ifBlank { "TBA" }}"
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, channelForSound(sound, vibrateEnabled(context)))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(cls.subject)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .apply {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    setSound(if (sound == "silent") null else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                }
+            }
             .build()
         NotificationManagerCompat.from(context).notify(1000 + cls.id, notification)
+    }
+
+    fun postTask(context: Context, task: TaskEntity, sound: String = "default") {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val open = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context, 7000 + task.id, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val dueDate = SimpleDateFormat("EEE, MMM d 'at' h:mm a", Locale.getDefault())
+            .format(Date(task.dueAt))
+        val meta = listOf(task.kind, task.subject)
+            .filter { it.isNotBlank() && !it.equals("Task", ignoreCase = true) }
+            .joinToString(" · ")
+        val text = buildString {
+            append("Due ").append(dueDate)
+            if (meta.isNotBlank()) append(" · ").append(meta)
+        }
+        val notification = NotificationCompat.Builder(context, channelForSound(sound, vibrateEnabled(context)))
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("${task.kind.ifBlank { "Task" }}: ${task.title}")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .apply {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    setSound(if (sound == "silent") null else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                }
+            }
+            .build()
+        NotificationManagerCompat.from(context).notify(2000 + task.id, notification)
+    }
+
+    fun vibrateEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VIBRATE_ON, true)
+
+    fun vibrate(context: Context) {
+        if (!vibrateEnabled(context)) return
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+                    ?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(VIBRATION_PATTERN, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(VIBRATION_PATTERN, -1)
+            }
+        } catch (e: Exception) {
+            // Some devices do not expose a vibrator; reminders still show normally.
+        }
     }
 }

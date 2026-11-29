@@ -50,7 +50,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightInimport androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -192,121 +192,220 @@ internal fun WeekScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     var classes by remember { mutableStateOf<List<ClassEntity>>(emptyList()) }
-    LaunchedEffect(userId, refreshKey) { classes = repo.classes(userId) }
-
-    val from = if (classes.isEmpty()) 7 * 60 else floor((classes.minOf { it.startMin } / 60f)).toInt() * 60
-    val to = if (classes.isEmpty()) 21 * 60 else ceil((classes.maxOf { it.endMin } / 60f)).toInt() * 60
-    val hourCount = maxOf(1, (to - from) / 60)
-    val hourHeight = 72.dp
+    var firstDayOfWeek by remember { mutableIntStateOf(Calendar.MONDAY) }    val today = remember { Calendar.getInstance() }
+    val firstDayIndex = dayIndex(firstDayOfWeek)    val todayIndex = (dayIndex(today.get(Calendar.DAY_OF_WEEK)) - firstDayIndex + 7) % 7    var selectedDay by remember { mutableIntStateOf(todayIndex) }
+    LaunchedEffect(userId, refreshKey) {        classes = repo.classes(userId)        firstDayOfWeek = repo.settings(userId).firstDayOfWeek        selectedDay = (dayIndex(today.get(Calendar.DAY_OF_WEEK)) - dayIndex(firstDayOfWeek) + 7) % 7    }
     val weekFmt = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
-    val cal = Calendar.getInstance()
-    val monday = Calendar.getInstance().apply {
-        set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+    val dayFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val weekStart = remember(today, firstDayOfWeek) {        (today.clone() as Calendar).apply {
+            val offset = (dayIndex(get(Calendar.DAY_OF_WEEK)) - dayIndex(firstDayOfWeek) + 7) % 7            add(Calendar.DAY_OF_YEAR, -offset)            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
     }
-    val sunday = Calendar.getInstance().apply {
-        timeInMillis = monday.timeInMillis
-        add(Calendar.DAY_OF_YEAR, 6)
+    val sunday = remember(weekStart) {        (weekStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 6) }    }
+
+    fun dayOf(index: Int): Calendar =
+        (weekStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, index) }    fun javaWeekDay(index: Int): Int = javaDayOf((index + firstDayIndex) % 7)
+    fun durationText(minutes: Int): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0 -> "${m}m"
+            m == 0 -> "${h}h"
+            else -> "${h}h ${m}m"
+        }
     }
+
+    fun hoursText(hours: Float): String = when {
+        hours <= 0f -> ""
+        hours == hours.toInt().toFloat() -> "${hours.toInt()}h"
+        else -> String.format(Locale.getDefault(), "%.1fh", hours)
+    }
+
+    val hoursPerDay = (0..6).map { index ->
+        classes.filter { it.days.contains(javaWeekDay(index)) }            .sumOf { it.endMin - it.startMin } / 60f
+    }
+    val maxHours = maxOf(1f, hoursPerDay.maxOrNull() ?: 0f)
+    val totalMinutes = classes.sumOf { (it.endMin - it.startMin) * it.days.size }
+    val selectedClasses = classes
+        .filter { it.days.contains(javaWeekDay(selectedDay)) }        .sortedBy { it.startMin }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)
             .verticalScroll(rememberScrollState()),
     ) {
         Spacer(Modifier.height(24.dp))
-        Text("${weekFmt.format(monday.time)} – ${weekFmt.format(sunday.time)}", color = scheme.onSurfaceVariant, fontSize = 14.sp)
-        Text("Week", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)
-        Spacer(Modifier.height(20.dp))
-        Row {
-            Spacer(Modifier.width(44.dp))
-            Row(modifier = Modifier.weight(1f)) {
-                DayNames.forEachIndexed { index, label ->
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Text(
+            "${weekFmt.format(weekStart.time)} – ${weekFmt.format(sunday.time)}",            color = scheme.onSurfaceVariant, fontSize = 14.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Week", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(scheme.primaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "${classes.size} classes",
+                    color = scheme.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
+        CardBox {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Weekly load", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = scheme.onSurface)
+                    Text(
+                        "Tap a day to see its schedule",
+                        color = scheme.onSurfaceVariant, fontSize = 12.sp
+                    )
+                }
+                Text(
+                    durationText(totalMinutes),
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp, color = scheme.primary
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {                hoursPerDay.forEachIndexed { index, hours ->
+                    val selected = index == selectedDay
+                    val isToday = index == todayIndex
+                    val targetBarFraction = if (hours <= 0f) 0.06f                    else (hours / maxHours).coerceIn(0.08f, 1f)                    val barFraction by animateFloatAsState(                        targetValue = targetBarFraction,                        animationSpec = tween(durationMillis = 450),                        label = "weekly-load-$index"                    )                    Column(
+                        modifier = Modifier.weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (selected) scheme.primaryContainer.copy(alpha = 0.38f)                                else Color.Transparent
+                            )
+                            .clickable { selectedDay = index }
+                            .padding(vertical = 8.dp, horizontal = 2.dp),                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            label, color = if (index == dayIndex(cal.get(Calendar.DAY_OF_WEEK)))
-                                scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            modifier = if (index == dayIndex(cal.get(Calendar.DAY_OF_WEEK)))
-                                Modifier.clip(RoundedCornerShape(12.dp)).background(scheme.primaryContainer)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            else Modifier
-                        )
+                            if (hours > 0f) hoursText(hours) else "–",                            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,                            fontSize = 10.sp,                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal                        )
+                        Box(                            modifier = Modifier.padding(top = 4.dp).width(28.dp).height(68.dp)                                .clip(RoundedCornerShape(14.dp))                                .background(scheme.surfaceVariant.copy(alpha = 0.6f)),                            contentAlignment = Alignment.BottomCenter                        ) {                            val barHeight = (8f + 60f * barFraction).dp                            Box(                                modifier = Modifier.fillMaxWidth().height(barHeight)                                    .clip(RoundedCornerShape(14.dp))                                    .background(                                        if (selected) scheme.primary                                        else scheme.primary.copy(alpha = if (hours > 0f) 0.52f else 0.20f)                                    )                            )                        }
+                        Spacer(Modifier.height(6.dp))                        Text(
+                            DayNames[(index + firstDayIndex) % 7],                            color = if (selected) scheme.primary else scheme.onSurfaceVariant,                            fontSize = 12.sp,                            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium                        )                        Text(                            if (isToday) "TODAY" else dayOf(index).get(Calendar.DAY_OF_MONTH).toString(),                            color = if (isToday) scheme.primary else scheme.onSurfaceVariant,                            fontSize = if (isToday) 8.sp else 9.sp,                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal                        )
                     }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row {
-            Column(modifier = Modifier.width(44.dp)) {
-                repeat(hourCount) { i ->
-                    Box(Modifier.height(hourHeight), contentAlignment = Alignment.TopEnd) {
+
+        Spacer(Modifier.height(18.dp))
+
+        if (classes.isEmpty()) {
+            EmptyCard("No classes yet", "Tap + to add your first class.")
+        } else if (selectedClasses.isEmpty()) {
+            EmptyCard("Free day", "No classes scheduled on ${dayFmt.format(dayOf(selectedDay).time)}.")
+        } else {
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            fmtTime((from + i * 60) % 1440).replace(":00", ""),
-                            color = scheme.onSurfaceVariant, fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp, end = 6.dp)
+                            if (selectedDay == todayIndex) "TODAY'S SCHEDULE" else "DAILY SCHEDULE",
+                            fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                            letterSpacing = 1.sp, color = scheme.primary
                         )
-                    }
-                }
-            }
-            BoxWithConstraints(
-                modifier = Modifier.weight(1f).height(hourHeight * hourCount.toFloat())
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surface)
-                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(12.dp))
-            ) {
-                val columnWidth = maxWidth / 7
-                repeat(hourCount) { i ->
-                    HorizontalDivider(
-                        color = scheme.outlineVariant, thickness = 1.dp,
-                        modifier = Modifier.offset(y = hourHeight * i.toFloat())
-                    )
-                }
-                if (classes.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Spacer(Modifier.height(3.dp))
                         Text(
-                            "No classes yet", color = scheme.onSurfaceVariant,
-                            modifier = Modifier.dashedBorder(1.dp, scheme.outlineVariant, 16.dp)
-                                .padding(horizontal = 24.dp, vertical = 20.dp)
+                            dayFmt.format(dayOf(selectedDay).time),
+                            fontWeight = FontWeight.Bold, fontSize = 19.sp, color = scheme.onSurface
                         )
-                    }
-                } else {
-                    classes.forEach { cls ->
-                        cls.days.forEach { d ->
-                            val di = dayIndex(d)
-                            val top = ((cls.startMin - from) / 60f * hourHeight.value).dp
-                            val blockHeight = maxOf(34.dp, ((cls.endMin - cls.startMin) / 60f * hourHeight.value).dp)
-                            val color = SubjectColors[cls.color.coerceIn(0, 4)]
+                        Spacer(Modifier.height(9.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
-                                modifier = Modifier
-                                    .offset(x = columnWidth * di.toFloat() + 3.dp, y = top)
-                                    .width(columnWidth - 6.dp)
-                                    .height(blockHeight)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(color.copy(alpha = 0.25f))
-                                    .border(1.dp, color, RoundedCornerShape(8.dp))
-                                    .clickable { onEditClass(cls.id) }
-                                    .padding(horizontal = 3.dp, vertical = 2.dp)
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(scheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    cls.subject,
-                                    color = color,
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
+                                    "${selectedClasses.size} classes",
+                                    color = scheme.onSurfaceVariant, fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(scheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    durationText(selectedClasses.sumOf { it.endMin - it.startMin }),
+                                    color = scheme.onSurfaceVariant, fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
                     }
+                    if (selectedDay == todayIndex) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(scheme.primaryContainer)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                "TODAY", color = scheme.onPrimaryContainer,
+                                fontSize = 9.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "Tap a block to edit. Times outside class hours are hidden.",
-            color = scheme.onSurfaceVariant, fontSize = 12.sp
-        )
-        Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.7f), thickness = 1.dp)                Spacer(Modifier.height(14.dp))
+                selectedClasses.forEach { cls ->
+                    val color = SubjectColors[cls.color.coerceIn(0, 4)]
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.width(58.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(
+                                fmtTime(cls.startMin).replace(":00", ""),
+                                color = scheme.onSurface, fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                fmtTime(cls.endMin).replace(":00", ""),
+                                color = scheme.onSurfaceVariant, fontSize = 10.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.weight(1f)
+                                .heightIn(min = 72.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(scheme.surface)
+                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
+                                .clickable { onEditClass(cls.id) }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.width(5.dp).height(84.dp).background(color))                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        cls.subject,
+                                        color = scheme.onSurface, fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(
+                                        "Room: ${cls.room.ifBlank { "TBA" }}",                                        color = scheme.onSurfaceVariant, fontSize = 11.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (cls.instructor.isNotBlank()) {                                        Text(                                            cls.instructor,                                            color = scheme.onSurfaceVariant, fontSize = 11.sp,                                            maxLines = 1, overflow = TextOverflow.Ellipsis                                        )                                    }                                }
+                            }
+                        }
+                    }
+                }
+            }            Spacer(Modifier.height(10.dp))            Text(                "Tap a class to edit it. Classes are listed by start time.",                color = scheme.onSurfaceVariant, fontSize = 12.sp,                modifier = Modifier.padding(horizontal = 4.dp)            )        }        Spacer(Modifier.height(28.dp))
     }
 }
 

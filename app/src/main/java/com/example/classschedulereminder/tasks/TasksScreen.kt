@@ -71,7 +71,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Editimport androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -186,15 +186,34 @@ internal fun TasksScreen(
     userId: Int,
     refreshKey: Int,
     onRefresh: () -> Unit,
-    onAddTask: () -> Unit
-) {
+    onAddTask: () -> Unit,    onEditTask: (Int) -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf<List<TaskEntity>>(emptyList()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("All") }
     LaunchedEffect(userId, refreshKey) { tasks = repo.tasks(userId) }
-    val sorted = tasks.sortedWith(compareBy<TaskEntity> { it.done }.thenBy { it.dueAt })
+    val now = System.currentTimeMillis()
+    val dayStart = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val dayEnd = dayStart + 86_400_000L
+    val searched = if (query.isBlank()) tasks else tasks.filter { task ->
+        task.title.contains(query, ignoreCase = true) ||
+            task.subject.contains(query, ignoreCase = true) ||
+            task.kind.contains(query, ignoreCase = true)
+    }
+    val filtered = when (filter) {
+        "Today" -> searched.filter { !it.done && it.dueAt in dayStart until dayEnd }
+        "Overdue" -> searched.filter { !it.done && it.dueAt < now }
+        "Done" -> searched.filter { it.done }
+        else -> searched
+    }
+    val sorted = filtered.sortedWith(compareBy<TaskEntity> { it.done }.thenBy { it.dueAt })
     val dueFmt = remember { SimpleDateFormat("EEE d", Locale.getDefault()) }
-
+    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
         contentPadding = PaddingValues(top = 24.dp, bottom = 110.dp)
@@ -202,11 +221,37 @@ internal fun TasksScreen(
         item {
             Text("Deadlines and exams", color = scheme.onSurfaceVariant, fontSize = 14.sp)
             Text("Tasks", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = scheme.onBackground)
-            Spacer(Modifier.height(20.dp))
-            if (tasks.isEmpty()) EmptyCard("No tasks yet", "Tap + to add a quiz, assignment, or exam.")
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search title, subject, or type") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("All", "Today", "Overdue", "Done").forEach { option ->
+                    Pill(
+                        label = option,
+                        selected = filter == option,
+                        onClick = { filter = option },
+                        modifier = Modifier.weight(1f),
+                        dense = true
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            if (tasks.isEmpty()) {
+                EmptyCard("No tasks yet", "Tap + to add a quiz, assignment, or exam.")
+            } else if (sorted.isEmpty()) {
+                EmptyCard("No matches", "Try a different search term.")
+            }
             Spacer(Modifier.height(12.dp))
         }
         items(sorted, key = { it.id }) { task ->
+            val overdue = !task.done && task.dueAt < now
             CardBox {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -214,6 +259,8 @@ internal fun TasksScreen(
                         onCheckedChange = {
                             scope.launch {
                                 repo.setTaskDone(task.id, it)
+                                if (it) Alarms.cancelTask(context, task.id)
+                                else Alarms.scheduleTask(context, userId, task.copy(done = false))
                                 withContext(Dispatchers.Main) { onRefresh() }
                             }
                         },
@@ -227,7 +274,7 @@ internal fun TasksScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             task.title,
-                            color = scheme.onSurface,
+                            color = if (overdue) scheme.error else scheme.onSurface,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             textDecoration = if (task.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
@@ -237,13 +284,17 @@ internal fun TasksScreen(
                             parts.add(task.kind)
                         }
                         if (task.subject.isNotBlank()) parts.add(task.subject)
-                        parts.add("Due ${dueFmt.format(Date(task.dueAt))}")
-                        Text(parts.joinToString(" · "), color = scheme.onSurfaceVariant, fontSize = 13.sp)
+                        val dueText = "Due ${dueFmt.format(Date(task.dueAt))}, ${timeFmt.format(Date(task.dueAt))}"                        parts.add(if (overdue) "Overdue · $dueText" else dueText)
+                        Text(
+                            parts.joinToString(" · "),
+                            color = if (overdue) scheme.error else scheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
                     }
-                    IconButton(
-                        onClick = {
+                    IconButton(onClick = { onEditTask(task.id) }, modifier = Modifier.size(44.dp)) {                        Icon(Icons.Default.Edit, contentDescription = "Edit task", tint = scheme.onSurfaceVariant)                    }                    IconButton(                        onClick = {
                             scope.launch {
                                 repo.deleteTask(task.id)
+                                Alarms.cancelTask(context, task.id)
                                 withContext(Dispatchers.Main) { onRefresh() }
                             }
                         },

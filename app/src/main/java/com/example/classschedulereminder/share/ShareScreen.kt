@@ -39,6 +39,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -124,6 +125,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
@@ -196,6 +198,7 @@ internal fun ShareScreen(
     var friends by remember { mutableStateOf<List<FriendEntity>>(emptyList()) }
     var name by remember { mutableStateOf("") }
     var pasted by rememberSaveable { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
 
     LaunchedEffect(userId, refreshKey) {
         classes = repo.classes(userId)
@@ -203,13 +206,13 @@ internal fun ShareScreen(
         name = repo.userById(userId)?.name.orEmpty()
     }
 
-    val code = remember(name, classes) { QrCode.text(name, classes) }
+    val code = remember(name, classes) { QrCode.text(name.ifBlank { "Classmate" }, classes) }
     val qrBitmap = remember(code) { if (classes.isEmpty()) null else QrCode.bitmap(code) }
 
     fun importCode(raw: String) {
         val snapshot = QrCode.parse(raw.trim())
         if (snapshot == null) {
-            showToast(context, "Invalid code")
+            showToast(context, "That code is not a Class Reminder schedule")
             return
         }
         scope.launch {
@@ -217,31 +220,28 @@ internal fun ShareScreen(
             withContext(Dispatchers.Main) {
                 pasted = ""
                 onRefresh()
-                showToast(context, "Friend imported")
+                showToast(context, "${snapshot.name} added to your friends")
             }
         }
     }
 
-    fun scanFriend() {
-        try {
-            val options = GmsBarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .build()
-            GmsBarcodeScanning.getClient(context, options).startScan()
-                .addOnSuccessListener { barcode ->
-                    val value = barcode.rawValue
-                    if (value != null) importCode(value) else showToast(context, "Invalid code")
-                }
-                .addOnFailureListener { showToast(context, "Invalid code") }
-        } catch (e: Exception) {
-            showToast(context, "Invalid code")
-        }
+    if (scanning) {
+        QrScannerScreen(
+            onQrCode = { value ->
+                scanning = false
+                importCode(value)
+            },
+            onInvalidCode = {
+                showToast(context, "That QR code is not a Class Reminder schedule")
+            },
+            onClose = { scanning = false }
+        )
+        return
     }
 
     Scaffold(
         containerColor = scheme.background,
-        topBar = { OverlayTopBar("Share and friends", onClose) }
-    ) { padding ->
+        topBar = { OverlayTopBar("Share with friends", onClose) }    ) { padding ->
         Column(
             modifier = Modifier.padding(padding).padding(20.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState())
@@ -273,15 +273,27 @@ internal fun ShareScreen(
                         )
                     }
                 } else {
-                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White)
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
                             contentDescription = "My schedule QR code",
-                            modifier = Modifier.size(260.dp).background(Color.White).padding(4.dp),
-                            contentScale = ContentScale.Fit
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.None
                         )
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Open Class Reminder on another phone, tap \"Scan friend's QR\", and point the camera here. You can also share the code text below.",
+                    color = scheme.onSurfaceVariant, fontSize = 12.sp
+                )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
@@ -308,7 +320,7 @@ internal fun ShareScreen(
             CardBox {
                 Text("Add a friend", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = scheme.onSurface)
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { scanFriend() }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Button(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     Text("Scan friend's QR")
                 }
                 Spacer(Modifier.height(12.dp))
