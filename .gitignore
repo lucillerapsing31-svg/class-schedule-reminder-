@@ -6,6 +6,8 @@ local.properties
 /.idea/
 /build
 /app/build
+/database/
+/tools/
 /captures
 .externalNativeBuild
 .cxx
